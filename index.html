@@ -52,9 +52,12 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .tabs{display:grid;grid-template-columns:1fr 1fr;margin-top:16px;border-bottom:1px solid var(--rule)}
 .tabs button{background:none;border:0;border-bottom:3px solid transparent;border-radius:0;color:var(--dim)}
 .tabs button.on{color:var(--chalk);border-bottom-color:var(--brass)}
-#stage{position:relative;margin:12px 0;background:#000;border-radius:12px;overflow:hidden}
-#stage video,#overlay{display:block;width:100%}
-#overlay{position:absolute;inset:0;height:100%;touch-action:manipulation}
+#stage{position:relative;aspect-ratio:1;max-width:min(100%,68vh);margin:12px auto;background:#000;border-radius:12px;overflow:hidden}
+#stage video,#overlay{display:block;width:100%;height:100%}
+#stage video{object-fit:cover;transform:scale(var(--zoom,1))}
+#overlay{position:absolute;inset:0;touch-action:manipulation}
+#ready{position:absolute;left:8px;right:8px;bottom:8px;width:fit-content;margin:auto;padding:8px 16px;border-radius:8px;background:#16100f;color:#f0b94a;border:2px solid #f0b94a;font-weight:700;text-align:center;pointer-events:none}
+#ready.ok{background:#146b47;border-color:#8fe0b4;color:#fff}
 #board{width:100%;display:block;margin:12px 0;touch-action:manipulation}
 #status{font-size:14px;margin:12px 0}
 input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
@@ -145,7 +148,7 @@ input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
   </div>
   <canvas id="board" width="840" height="840" aria-label="Dartboard. Tap where a dart landed."></canvas>
   <div id="cam" hidden>
-    <div id="stage" hidden><video id="video" playsinline muted autoplay></video><canvas id="overlay"></canvas></div>
+    <div id="stage" hidden><video id="video" playsinline muted autoplay></video><canvas id="overlay"></canvas><div id="ready" role="status"></div></div>
     <p id="status">Camera is off</p>
     <div class="row">
       <button id="camStart" class="primary">Turn on camera</button>
@@ -153,10 +156,11 @@ input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
       <button id="rearm" hidden>Board is empty, reset</button>
       <button id="camStop" hidden>Turn off</button>
     </div>
+    <div class="row stack" id="zoomRow" hidden><label for="zoom">Zoom</label><input class="grow" type="range" id="zoom" min="1" max="3" step="0.1" value="1"></div>
     <div class="row stack" id="sensRow" hidden><label for="sens">Sensitivity</label><input class="grow" type="range" id="sens" min="10" max="55" value="33"></div>
     <h2>Tripod setup</h2>
     <p>Open this page in Safari, not inside the Claude app. Set Auto-Lock to Never while you play.</p>
-    <p>Put the tripod to one side of the board, about an arm's length or a bit more from it, angled 20 to 45 degrees, out of the line of throw. The whole board should fill most of the picture. Use steady, even light.</p>
+    <p>Put the tripod to one side of the board, about an arm's length or a bit more from it, angled 20 to 45 degrees, out of the line of throw. The whole board should fill most of the square. Use Zoom if it looks small. Use steady, even light.</p>
     <p>After your turn, pull all the darts. The app then moves to the next player.</p>
   </div>
 </section>
@@ -192,6 +196,7 @@ input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
 <script src="drills.js"></script>
 <script src="coach.js"></script>
 <script src="sync.js"></script>
+<script src="detect.js"></script>
 <script>
 'use strict';
 const ORDER=[20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
@@ -479,12 +484,15 @@ const warp=(h,x,y)=>{const w=h[6]*x+h[7]*y+1;return[(h[0]*x+h[1]*y+h[2])/w,(h[3]
 const MARKS=[[9,'20 and 1'],[99,'6 and 10'],[189,'3 and 19'],[279,'11 and 14']];
 const MM=MARKS.map(([a])=>[170*Math.sin(a*Math.PI/180),-170*Math.cos(a*Math.PI/180)]);
 
-const cam={stream:null,timer:0,pts:store.get('oche-cal')||[],picking:false,armed:false,wait:false,removing:false};
+const kept2=store.get('oche-cal2')||{};   // line-up points are fractions of the square view at zoom z
+const cam={stream:null,timer:0,pts:kept2.pts||[],zoom:kept2.z||1,picking:false,armed:false,wait:false,removing:false};
 const work=document.createElement('canvas'),wx=work.getContext('2d',{willReadFrequently:true});
 const video=$('video'),overlay=$('overlay');
 function status(t){$('status').textContent=t}
+/* the square the player sees: the middle of the picture, smaller when zoomed in */
+const side=()=>Math.min(video.videoWidth,video.videoHeight)/cam.zoom;
 function grab(){
-  const w=work.width,h=work.height;wx.drawImage(video,0,0,w,h);
+  const w=work.width,h=work.height,s=side();wx.drawImage(video,(video.videoWidth-s)/2,(video.videoHeight-s)/2,s,s,0,0,w,h);
   const d=wx.getImageData(0,0,w,h).data,g=new Float32Array(w*h),o=new Uint8Array(w*h);
   for(let i=0;i<g.length;i++)g[i]=.3*d[i*4]+.59*d[i*4+1]+.11*d[i*4+2];
   for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;o[i]=(g[i]*4+(g[i-1]+g[i+1]+g[i-w]+g[i+w])*2+g[i-w-1]+g[i-w+1]+g[i+w-1]+g[i+w+1])/16}
@@ -495,41 +503,25 @@ function changed(a,b,thr){
   const m=cam.mask;let off=0;for(const i of m)off+=a[i]-b[i];off/=m.length;
   const out=[];for(const i of m)if(Math.abs(a[i]-b[i]-off)>thr)out.push(i);return out;
 }
-/* largest connected blob, bridging small gaps */
-function blob(list){
-  const w=work.width,set=new Set(list);let best=[];
-  for(const start of list){if(!set.has(start))continue;set.delete(start);const q=[start];
-    for(let k=0;k<q.length;k++){const i=q[k];for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){const j=i+dy*w+dx;if(set.delete(j))q.push(j)}}
-    if(q.length>best.length)best=q}
-  return best;
-}
-/* a dart is long and thin with wide flights: the tip is the narrower end of the blob */
-function findTip(px){
-  const w=work.width,P=px.map(i=>[i%w,i/w|0]),n=P.length;
-  let mx=0,my=0;for(const[x,y]of P){mx+=x;my+=y}mx/=n;my/=n;
-  let xx=0,yy=0,xy=0;for(const[x,y]of P){xx+=(x-mx)**2;yy+=(y-my)**2;xy+=(x-mx)*(y-my)}
-  const a=.5*Math.atan2(2*xy,xx-yy),c=Math.cos(a),s=Math.sin(a);
-  const Q=P.map(([x,y])=>({x,y,t:(x-mx)*c+(y-my)*s,u:-(x-mx)*s+(y-my)*c})).sort((p,q)=>p.t-q.t);
-  const t0=Q[0].t,len=Q[n-1].t-t0;
-  const width=f=>{const e=Q.filter(q=>f(q.t-t0));return e.reduce((m,q)=>m+Math.abs(q.u),0)/(e.length||1)};
-  const lowIsTip=width(t=>t<len*.3)<width(t=>t>len*.7);
-  const k=Math.max(3,n*.02|0),end=lowIsTip?Q.slice(0,k):Q.slice(-k);
-  return[end.reduce((m,q)=>m+q.x,0)/end.length,end.reduce((m,q)=>m+q.y,0)/end.length];
-}
 function ready(){return cam.pts.length===4}
 function arm(){
   if(!ready()||!video.videoWidth)return;
-  const k=Math.min(1,800/Math.max(video.videoWidth,video.videoHeight));
-  work.width=Math.round(video.videoWidth*k);work.height=Math.round(video.videoHeight*k);
+  work.width=work.height=Math.round(Math.min(800,side()));
   const img=cam.pts.map(([x,y])=>[x*work.width,y*work.height]);
   cam.H=homography(img,MM);
   if(!cam.H){status('Those points do not form a board. Line it up again.');return}
   cam.mask=[];for(let y=1;y<work.height-1;y++)for(let x=1;x<work.width-1;x++){const[u,v]=warp(cam.H,x,y);if(u*u+v*v<240*240)cam.mask.push(y*work.width+x)}
   if(cam.mask.length<2000){status('The board is too small in the picture. Move closer and line up again.');return}
-  cam.prev=cam.ref=cam.base=grab();cam.still=0;cam.armed=true;cam.wait=false;
+  cam.prev=cam.ref=cam.base=grab();cam.dirty=false;cam.still=0;cam.armed=true;cam.wait=false;
   status('Watching. Throw when ready.');draw();
 }
+/* says on the picture itself whether a throw will be read */
+function badge(){
+  const ok=cam.armed&&!cam.wait,t=cam.picking?'Lining up: point '+(cam.pts.length+1)+' of 4':ok?'✓ Lined up. Ready to throw':cam.armed?'Pull your darts out':'Not ready to throw',el=$('ready');
+  if(el.textContent!==t){el.textContent=t;el.classList.toggle('ok',ok)}
+}
 function tick(){
+  badge();
   if(!cam.armed||!video.videoWidth)return;
   const thr=65-+$('sens').value,cur=grab(),min=Math.max(60,cam.mask.length*.0005);
   const moving=changed(cur,cam.prev,thr).length>min;cam.prev=cur;
@@ -543,15 +535,15 @@ function tick(){
   }
   if(diff.length<min){cam.ref=cur;return}
   if(diff.length>cam.mask.length*.12){ if(cam.still>30){cam.ref=cur;status('The view changed a lot. If the tripod moved, line up the board again.')} return }
-  const px=blob(diff);cam.ref=cur;
+  const px=blob(diff,work.width);cam.ref=cur;
   if(px.length<min)return;
-  const tip=findTip(px),[u,v]=warp(cam.H,tip[0],tip[1]);
+  const tip=findTip(px,work.width),[u,v]=warp(cam.H,tip[0],tip[1]);
   if(Math.hypot(u,v)>200||cam.wait||editing>=0)return;
   const d={...scoreAt(u,v),x:u,y:v};cam.tip=[tip[0]/work.width,tip[1]/work.height];
   addDart(d,true);draw();status('Read '+label(d)+'. Wrong? Tap that dart above to fix it.');
 }
 function draw(){
-  const w=overlay.width=video.videoWidth||640,h=overlay.height=video.videoHeight||480,c=overlay.getContext('2d');
+  const w=overlay.width=overlay.height=Math.round(side())||640,h=w,c=overlay.getContext('2d');
   c.lineWidth=Math.max(1.5,w/500);
   if(ready()){
     const H=homography(MM,cam.pts.map(([x,y])=>[x*w,y*h]));
@@ -564,21 +556,34 @@ function draw(){
   if(cam.tip&&!cam.picking){c.strokeStyle='#fff';c.beginPath();c.arc(cam.tip[0]*w,cam.tip[1]*h,w/60,0,7);c.stroke()}
 }
 function pickPrompt(){status('Point '+(cam.pts.length+1)+' of 4: tap the OUTER edge of the double ring, on the wire between '+MARKS[cam.pts.length][1]+'.')}
+const saveCal=()=>store.set('oche-cal2',{pts:cam.pts,z:cam.zoom});
+/* zooming moves the line-up points with the picture, so the board stays lined up */
+function setZoom(z){
+  if(cam.armed&&changed(cam.ref,cam.base,65-+$('sens').value).length>Math.max(60,cam.mask.length*.0005))cam.dirty=true;
+  cam.pts=cam.pts.map(p=>p.map(v=>.5+(v-.5)*z/cam.zoom));cam.tip=null;cam.zoom=z;cam.armed=false;
+  $('stage').style.setProperty('--zoom',z);$('zoom').value=z;if(ready())saveCal();draw();
+}
+$('zoom').oninput=()=>setZoom(+$('zoom').value);
+$('zoom').onchange=()=>{
+  if(!ready()||cam.picking)return;
+  if(cam.dirty)status('Pull your darts out, then tap Board is empty, reset.');else arm();
+};
+setZoom(cam.zoom);
 function startPick(){cam.armed=false;cam.picking=true;cam.pts=[];cam.tip=null;draw();pickPrompt()}
 overlay.addEventListener('click',e=>{
   if(!cam.picking)return;
   const b=overlay.getBoundingClientRect();cam.pts.push([(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height]);
   if(cam.pts.length<4){draw();pickPrompt();return}
-  cam.picking=false;store.set('oche-cal',cam.pts);draw();arm();
+  cam.picking=false;saveCal();draw();arm();
   if(cam.armed)status('Check the gold lines sit on the board wires, then throw. Board must be empty now.');
 });
 async function camStart(){
   $('camStart').disabled=true;
   try{
-    cam.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}},audio:false});
+    cam.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}},audio:false});
     video.srcObject=cam.stream;await video.play();
     if(!video.videoWidth)await new Promise(r=>video.addEventListener('loadedmetadata',r,{once:true}));
-    for(const[id,v]of[['stage',1],['calib',1],['rearm',1],['camStop',1],['sensRow',1],['camStart',0]])$(id).hidden=!v;
+    for(const[id,v]of[['stage',1],['calib',1],['rearm',1],['camStop',1],['zoomRow',1],['sensRow',1],['camStart',0]])$(id).hidden=!v;
     try{await navigator.wakeLock.request('screen')}catch(e){}
     clearInterval(cam.timer);cam.timer=setInterval(tick,130);
     if(ready()){draw();setTimeout(()=>{arm();if(cam.armed)status('Using your last line-up. If the gold lines are off, tap Line up board.')},800)}else startPick();
@@ -587,7 +592,7 @@ async function camStart(){
 }
 function camStop(){
   clearInterval(cam.timer);cam.stream&&cam.stream.getTracks().forEach(t=>t.stop());cam.stream=null;cam.armed=cam.wait=cam.picking=false;
-  for(const[id,v]of[['stage',0],['calib',0],['rearm',0],['camStop',0],['sensRow',0],['camStart',1]])$(id).hidden=!v;
+  for(const[id,v]of[['stage',0],['calib',0],['rearm',0],['camStop',0],['zoomRow',0],['sensRow',0],['camStart',1]])$(id).hidden=!v;
   status('Camera is off');
 }
 function show(camera){

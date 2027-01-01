@@ -1,15 +1,18 @@
 'use strict';
 /* screens around the game: saved stats, training and coach, sign-in, hosts, updates */
-const APP_VERSION='1.1.2';
+const APP_VERSION='1.3.0';
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2,10);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
 const records=()=>store.get('oche-sessions')||[];
 const queued=()=>store.get('oche-queue')||[];
 const config=window.CONFIG||{};
 const canSignIn=!!(config.CLIENT_ID&&config.API_URL)&&/(\.github\.io|^ghdarts\.marksph\.art|^localhost|^127\.0\.0\.1)$/.test(location.hostname);
-let account=store.get('oche-account'),token='',tokenPid='';
+let account=store.get('oche-account');
+/* the server's key for this device: it outlasts closing the app, Google's token does not */
+let token=(account&&store.get('oche-key'))||'',tokenPid=token?account.pid:'';
+const isKey=()=>token.startsWith('k.');
 const openId=()=>$('play').hidden?undefined:drill?drill.id:game&&game.rid;
-const showScreen=id=>{for(const s of['setup','play','progress','register'])$(s).hidden=s!==id;scrollTo(0,0)};
+const showScreen=id=>{for(const s of['setup','play','progress','register','live'])$(s).hidden=s!==id;scrollTo(0,0)};
 
 /* ---------- saving ---------- */
 /* by: the account signed in when play started. pid: whose result it is. A guest has no pid and stays on this device. */
@@ -29,10 +32,12 @@ function recordGame(s){
   if(!s.winner)return forget(game.rid);
   const turns=[];replay(game,t=>turns.push(t));
   const owner=game.owner||null;
-  if(!game.at){game.at=new Date().toISOString();store.set('oche-game',game)}
+  if(!game.at){game.at=new Date().toISOString();if(!guest())store.set('oche-game',game)}
   game.names.forEach((name,i)=>{
+    if(game.live&&i!==game.me)return;   // the other device saves its own player
+    if(game.bot&&i===game.bot.i)return;
     const me=owner&&i===game.me,pid=me?owner.pid:(game.pids||[])[i]||null;
-    const rec=Stats.summarize(turns.filter(t=>t.p===i),{id:game.rid,at:game.at,type:'x01',solo:game.names.length===1,
+    const rec=Stats.summarize(turns.filter(t=>t.p===i),{id:game.rid,at:game.at,type:'x01',solo:game.names.length-(game.bot?1:0)===1,
       name:me?owner.nickname:name,start:+game.o.start});
     save(rec,pid,owner&&owner.pid);
   });
@@ -42,8 +47,9 @@ function recordGame(s){
 /* ---------- server ---------- */
 async function post(action,data){
   if(!token)return{ok:false,error:'auth'};
-  const res=await fetch(config.API_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({token,action,data})});
-  const out=await res.json();if(out.error==='auth'){token=tokenPid='';accountLine()}
+  const sent=token;
+  const res=await fetch(config.API_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({token,action,data}),keepalive:action==='signOut'});
+  const out=await res.json();if(out.error==='auth'&&token===sent){token=tokenPid='';if(store.get('oche-key')===sent)store.set('oche-key',null);accountLine()}   // another tab may have saved a newer key
   return out;
 }
 let syncing=Promise.resolve();
@@ -65,30 +71,46 @@ const say=t=>{$('accountMsg').textContent=t};
 function accountLine(){
   if(!canSignIn)return;
   const waiting=account?queued().filter(q=>q.by===account.pid).length:0;
-  $('signOut').hidden=!account;$('gsi').hidden=!!token;
+  $('signOut').hidden=!account;$('gsi').hidden=!!token;$('liveBtn').hidden=!(account&&token);
   say(!account?'Not needed to play. It saves your progress on any device.'
     :'Signed in as '+account.nickname+(account.host?' (host)':'')+(!token?'. Sign in again to save online.':waiting?'. '+waiting+' waiting to upload.':'.'));
   $('meRow').hidden=!account;fillMe();
   $('rosterRow').hidden=!(account&&account.host);fillRoster();
 }
 function signedIn(player,host){
-  tokenPid=player.pid;account={pid:player.pid,nickname:player.nickname,hostsCanAdd:player.hostsCanAdd,host};store.set('oche-account',account);accountLine();
+  tokenPid=player.pid;account={pid:player.pid,nickname:player.nickname,hostsCanAdd:player.hostsCanAdd,ageGroup:player.ageGroup,liveOk:player.liveOk,host};store.set('oche-account',account);accountLine();
 }
 async function afterSignIn(){
   say('Signing in…');
+  const sent=token;   // a reply for someone who has since signed out or switched is ignored
   try{
-    const me=await post('me');if(!me.ok)throw new Error(me.error);
+    const me=await post('me');if(token!==sent)return;if(!me.ok)throw new Error(me.error);
     if(account&&(!me.player||me.player.pid!==account.pid))dropAccount();
     if(!me.player){showScreen('register');return say('')}
     signedIn(me.player,me.host);await pull();
   }catch(e){say('Sign-in did not finish. Check your internet and try again.')}
 }
+async function keep(){
+  if(isKey())return;
+  const sent=token;
+  try{const out=await post('keep');if(out.ok&&token===sent){token=out.key;store.set('oche-key',token)}}catch(e){}   // an old server has no keys
+}
+async function resume(){
+  const sent=token;
+  try{const me=await post('me');if(!me.ok||!me.player||token!==sent)return;
+    if(account&&me.player.pid!==account.pid){dropAccount();store.set('oche-key',sent)}   // the key says who this is
+    signedIn(me.player,me.host);await pull()}
+  catch(e){accountLine()}   // offline: still signed in, results wait
+}
 async function pull(){
+  await keep();
+  if(!account)return;   // signed out while waiting
+  const sent=token;
   offerDeviceStats();
-  const out=await post('load');
+  const out=await post('load');if(token!==sent)return;
   if(out.ok)store.set('oche-sessions',Sync.merge(records(),out.records.map(r=>({...r,owner:account.pid}))));
-  await sync(openId());
-  if(account.host){const p=await post('players');if(p.ok)store.set('oche-roster',p.players)}
+  await sync(openId());if(token!==sent)return;
+  if(account.host){const p=await post('players');if(token!==sent)return;if(p.ok)store.set('oche-roster',p.players)}
   accountLine();
 }
 /* once per account and device: move stats recorded before sign-in into the account */
@@ -103,10 +125,11 @@ function offerDeviceStats(){
 /* a shared device keeps nothing of the account but what still has to be uploaded */
 function dropAccount(){
   store.set('oche-sessions',records().filter(r=>r.owner!==account.pid));store.set('oche-roster',null);
-  account=null;store.set('oche-account',null);
+  account=null;store.set('oche-account',null);store.set('oche-key',null);
   for(const r of $('names').children)delete r.dataset.pid;
 }
 function signOut(){
+  if(isKey())post('signOut').catch(()=>{});   // sent before the key is forgotten
   if(account)dropAccount();token=tokenPid='';
   window.google&&google.accounts.id.disableAutoSelect();accountLine();
 }
@@ -120,8 +143,9 @@ $('regSave').onclick=async()=>{
   if(!ageGroup)return err('Choose your age group.');
   if(ageGroup==='youth'&&!parentOk)return err('A parent or guardian needs to agree before you can save stats.');
   $('regSave').disabled=true;err('Saving…');
+  const sent=token;
   try{
-    const out=await post('register',{nickname,ageGroup,parentOk,hostsCanAdd:$('regHosts').checked});if(!out.ok)throw new Error(out.error);
+    const out=await post('register',{nickname,ageGroup,parentOk,hostsCanAdd:$('regHosts').checked});if(token!==sent){$('regSave').disabled=false;return err(out.error==='auth'?'Sign in again.':'')}if(!out.ok)throw new Error(out.error);
     err('');signedIn(out.player,out.host);showScreen('setup');await pull();
   }catch(e){err('That did not save. Check your internet and try again.')}
   $('regSave').disabled=false;
@@ -139,6 +163,9 @@ let mePicked=false;
 $('meSel').onchange=()=>{mePicked=true};
 $('names').addEventListener('input',e=>{const row=e.target.closest('.who');if(row&&e.target.type!=='file')delete row.dataset.pid;fillMe()});
 $('addPlayer').addEventListener('click',fillMe);
+// playing the computer: drop the untouched second player
+$('botLevel').onchange=()=>{const rows=[...$('names').children],last=rows[rows.length-1];
+  if($('botLevel').value!==''&&rows.length>1&&!last.photo&&!last.dataset.pid&&last.querySelector('.grow').value==='Player 2'){last.remove();fillMe()}};
 const roster=()=>(store.get('oche-roster')||[]).filter(p=>!account||p.pid!==account.pid);
 function tag(p){return roster().filter(q=>q.nickname===p.nickname).length>1||p.nickname===account.nickname?p.nickname+' '+p.pid.slice(0,4):p.nickname}
 function fillRoster(){
@@ -159,7 +186,7 @@ const coachName=()=>account?account.nickname:(nameBoxes()[0].value.trim()||'Play
 let lastTip='';
 function coachSay(t){$('tip').textContent=t;if(speak&&t!==lastTip)sayName(t);lastTip=t}
 function drillStart(type){
-  camStop();drill={type,darts:[],seed:1+Math.floor(Math.random()*1e6),id:uid(),name:coachName(),by:account&&account.pid,at:new Date().toISOString()};editing=-1;cam.wait=false;
+  camStop();$('miss').disabled=false;drill={type,darts:[],seed:1+Math.floor(Math.random()*1e6),id:uid(),name:coachName(),by:account&&account.pid,at:new Date().toISOString()};editing=-1;cam.wait=false;
   showScreen('play');$('play').classList.add('drilling');show(false);lastTip='';
   const v=$('coachVideo');if(!matchMedia('(prefers-reduced-motion: reduce)').matches)v.play().catch(()=>{});
   coachSay('Take your stance. Throw when you are ready.');drillRender();
@@ -247,7 +274,7 @@ $('wipe').onclick=async()=>{
   const name=$('progName').value;
   if(!confirm(account?'Delete your player and all your saved results, online and on this device? This cannot be undone.':'Delete the results saved for "'+name+'" on this device? This cannot be undone.'))return;
   if(account){
-    try{const out=await post('delete');if(!out.ok)throw 0}catch(e){$('progMsg').textContent='Nothing was deleted. Sign in again and check your internet.';return}
+    try{const out=await post('delete',{by:account.pid});if(!out.ok)throw 0}catch(e){$('progMsg').textContent='Nothing was deleted. Sign in again and check your internet.';return}
     const me=account;store.set('oche-queue',queued().filter(q=>q.by!==me.pid));
     store.set('oche-sessions',records().filter(r=>r.name!==me.nickname));signOut();
   }else store.set('oche-sessions',records().filter(r=>r.name!==name));
@@ -262,7 +289,7 @@ $('update').onclick=async()=>{
     if(!/^\d+\.\d+\.\d+$/.test(v))throw 0;
     const newer=v.localeCompare(APP_VERSION,undefined,{numeric:true})>0;
     out.textContent=newer?'Version '+v+' is ready. Loading it…':'You have the latest version, '+APP_VERSION+'.';
-    if(newer){await Promise.all(['','index.html','players.js','stats.js','drills.js','coach.js','sync.js','config.js'].map(f=>fetch(f||'./',{cache:'reload'}).catch(()=>{})));location.reload()}
+    if(newer){await Promise.all(['','index.html','players.js','stats.js','drills.js','coach.js','sync.js','config.js','detect.js','call.js','live.js','bot.js','calib.js'].map(f=>fetch(f||'./',{cache:'reload'}).catch(()=>{})));location.reload()}
   }catch(e){out.textContent='Could not check. Try again when you are online.'}
 };
 
@@ -273,7 +300,8 @@ if(canSignIn){
   s.onload=()=>{
     google.accounts.id.initialize({client_id:config.CLIENT_ID,auto_select:true,callback:r=>{token=r.credential;afterSignIn()}});
     google.accounts.id.renderButton($('gsi'),{theme:'outline',size:'large',text:'signin_with'});
-    if(account)google.accounts.id.prompt();
+    if(account&&!token)google.accounts.id.prompt();
   };
   document.head.append(s);
+  if(token)resume();else store.set('oche-key',null);
 }

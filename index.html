@@ -89,6 +89,41 @@ input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
 #chart svg{width:100%;background:var(--slate);border-radius:12px}
 .list{list-style:none;padding:0;margin:8px 0;color:var(--dim)}.list li{padding:8px 0;border-bottom:1px solid var(--rule)}
 .check{display:flex;gap:8px;align-items:center;margin-top:12px}.check input{width:24px;min-height:24px;flex:none;accent-color:var(--brass)}
+/* PC browser: a mouse and room for two columns. Phones and tablets keep the single column. */
+.pc{display:none}
+@media (min-width:960px) and (pointer:fine){
+  .pc{display:revert}.phone{display:none}
+  main{max-width:1200px;padding:16px 32px 48px}
+  #setup:not([hidden]),#play:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 48px;align-items:start}
+  #hero{width:100%;max-width:340px;margin:0}
+  #play>.top,#play>#linkMsg,#play>#invite{grid-column:1/-1}
+  .scorecol{position:sticky;top:16px}
+  .pl .big{font-size:112px}
+  .tabs{margin-top:12px}
+  #board,#stage{max-width:min(100%,calc(100vh - 220px));margin-left:auto;margin-right:auto}
+  #progress,#register,#live{max-width:720px;margin:auto}
+}
+#themBox video{width:100%;max-width:360px;aspect-ratio:1;background:#000;border-radius:12px;display:block;margin:12px auto 8px}
+#themBox .row{justify-content:center}
+#liveShare{white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600;color:var(--chalk);user-select:all}
+/* a phone held sideways: score and buttons on the left, the board on the right, both in view */
+@media (orientation:landscape) and (max-height:560px){
+  main{max-width:none;padding:6px 12px 24px}
+  #setup:not([hidden]),#play:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 20px;align-items:start}
+  #play:not([hidden]){grid-template-columns:minmax(0,1fr) min(55vw,calc(100dvh - 96px))}
+  #play>.top,#play>#linkMsg,#play>#invite{grid-column:1/-1}
+  #play>#linkMsg:empty{display:none}
+  #hero{width:100%;margin:0}
+  .top button{min-height:36px;padding:4px 10px}#title{font-size:20px}
+  #players{margin:6px 0;border-width:4px}.pl{padding:4px 4px 2px}.pl .big{font-size:clamp(40px,15dvh,72px)}.pl img{width:28px;height:28px}
+  #msg{margin:4px 0;min-height:24px;font-size:20px}
+  #darts button{min-height:44px;font-size:24px}#darts .sum{font-size:30px}
+  .scorecol .row button{min-height:44px;padding-top:6px;padding-bottom:6px}
+  .tabs{margin-top:6px}.tabs button{min-height:36px;padding:4px}
+  #board,#stage{max-width:100%;margin:6px auto}
+  #themBox video{max-width:220px}
+  #progress,#register,#live{max-width:720px;margin:auto}
+}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600&family=Big+Shoulders+Display:wght@700;800;900&display=swap">
@@ -96,20 +131,26 @@ input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
 <body>
 <main>
 <section id="setup">
+<div>
   <canvas id="hero" width="900" height="450" aria-hidden="true"></canvas>
   <h1>Oche Cam</h1>
-  <p>Put your phone on the tripod. It scores the darts as they land.</p>
+  <p class="phone">Put your phone on the tripod. It scores the darts as they land.</p>
+  <p class="pc">Point a webcam at the board, or click the board to score.</p>
   <div id="account" hidden><div id="gsi"></div><p id="accountMsg" aria-live="polite"></p><button id="signOut" hidden>Sign out</button></div>
   <h2>Training</h2>
   <div class="menu"><button data-drill="t20">20s</button><button data-drill="doubles">Doubles</button><button data-drill="checkouts">Checkouts</button></div>
   <button id="myProgress" class="stack">My progress</button>
+  <button id="liveBtn" class="stack" hidden>Play live</button>
+  <p id="liveHint" aria-live="polite"></p>
   <h2>Game</h2>
   <div class="games" id="games"></div>
   <div id="opts" class="row block"></div>
+</div>
+<div>
   <h2>Players</h2>
   <p>One name per box. Empty boxes are skipped. Tap the circle to add a photo.</p>
   <div id="names" class="games"></div>
-  <button id="addPlayer" class="stack">Add player</button>
+  <div class="row stack"><button id="addPlayer">Add player</button><select id="botLevel" class="grow" aria-label="Play against the computer"><option value="">No computer</option></select></div>
   <div id="rosterRow" class="row stack" hidden><select id="rosterSel" class="grow" aria-label="Add a registered player"></select></div>
   <div id="meRow" class="row stack" hidden><label for="meSel">Which one is you?</label><select id="meSel" class="grow"></select></div>
   <p id="setupMsg" aria-live="polite"></p>
@@ -128,12 +169,14 @@ input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
   </div>
   <div class="row block"><button id="update">Check for updates</button><a href="privacy.html" style="color:var(--dim)">Privacy</a></div>
   <p id="updateMsg" aria-live="polite"></p>
+</div>
 </section>
 
 <section id="play" hidden>
   <div class="row top"><button id="quit">Menu</button><strong class="grow" id="title"></strong><button id="inviteBtn">Add phones</button><button id="voice">Voice off</button></div>
   <p id="linkMsg" aria-live="polite"></p>
   <div id="invite" hidden></div>
+  <div class="scorecol">
   <div id="players"></div>
   <div class="coach"><video id="coachVideo" src="coach.mp4" poster="coach.png" preload="none" muted loop playsinline aria-label="Coach"></video><p id="tip" aria-live="polite"></p></div>
   <div id="msg" aria-live="polite"></div>
@@ -143,6 +186,9 @@ input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
   <div class="row stack">
     <button id="undo" class="grow">Undo</button><button id="miss" class="grow">Miss</button><button id="next" class="primary grow">Next player</button>
   </div>
+  <div id="themBox" hidden><video id="them" playsinline autoplay aria-label="Your opponent's board"></video><div class="row"><button id="mute">Mute</button><button id="endCall">End call</button><button id="hear" hidden>Tap to hear</button></div></div>
+  </div>
+  <div class="boardcol">
   <div class="tabs">
     <button id="tabBoard" class="on">Tap board</button><button id="tabCam">Camera</button>
   </div>
@@ -153,15 +199,19 @@ input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
     <div class="row">
       <button id="camStart" class="primary">Turn on camera</button>
       <button id="calib" hidden>Line up board</button>
+      <button id="autoBtn" hidden>Find board by itself</button>
       <button id="rearm" hidden>Board is empty, reset</button>
       <button id="camStop" hidden>Turn off</button>
     </div>
     <div class="row stack" id="zoomRow" hidden><label for="zoom">Zoom</label><input class="grow" type="range" id="zoom" min="1" max="3" step="0.1" value="1"></div>
     <div class="row stack" id="sensRow" hidden><label for="sens">Sensitivity</label><input class="grow" type="range" id="sens" min="10" max="55" value="33"></div>
-    <h2>Tripod setup</h2>
-    <p>Open this page in Safari, not inside the Claude app. Set Auto-Lock to Never while you play.</p>
-    <p>Put the tripod to one side of the board, about an arm's length or a bit more from it, angled 20 to 45 degrees, out of the line of throw. The whole board should fill most of the square. Use Zoom if it looks small. Use steady, even light.</p>
+    <h2 class="phone">Tripod setup</h2><h2 class="pc">Webcam setup</h2>
+    <p class="phone">Open this page in Safari, not inside the Claude app. Set Auto-Lock to Never while you play.</p>
+    <p class="pc">Use Chrome or Edge, allow the camera, and stop the PC from sleeping while you play.</p>
+    <p>With the board empty, the app finds it by itself and draws gold lines on it. If it cannot, tap Line up board and tap the four points.</p>
+    <p>Put the camera to one side of the board, about an arm's length or a bit more from it, angled 20 to 45 degrees, out of the line of throw. The whole board should fill most of the square. Use Zoom if it looks small. Use steady, even light.</p>
     <p>After your turn, pull all the darts. The app then moves to the next player.</p>
+  </div>
   </div>
 </section>
 
@@ -178,6 +228,20 @@ input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
   <div id="onlineInfo" hidden><p>Your player ID: <strong id="pid"></strong></p><label class="check"><input type="checkbox" id="hostsOk">Hosts may add my game results</label></div>
   <button id="wipe" class="block">Delete my data</button>
   <p id="progMsg" aria-live="polite"></p>
+</section>
+
+<section id="live" hidden>
+  <div class="row top"><button id="liveBack">Menu</button><strong class="grow">Play live</strong></div>
+  <p>Play someone who is somewhere else. You see each other's board and can talk. Your two devices connect directly, and nothing is recorded.</p>
+  <label class="check" id="liveOkRow" hidden><input type="checkbox" id="liveOk">My parent or guardian agrees to live calls</label>
+  <h2>Start a call</h2>
+  <p id="liveGame"></p>
+  <button id="liveCreate" class="primary">Create</button>
+  <p id="liveShare"></p>
+  <div id="liveAllow" hidden><p id="liveWho" aria-live="assertive"></p><div class="row"><button id="liveYes" class="primary">Let them in</button><button id="liveNo">No</button></div></div>
+  <h2>Join a call</h2>
+  <div class="row"><input id="liveCode" maxlength="6" placeholder="Code" aria-label="Live call code" autocapitalize="characters" class="grow"><button id="liveAsk">Ask to join</button></div>
+  <p id="liveMsg" aria-live="polite"></p>
 </section>
 
 <section id="register" hidden>
@@ -197,6 +261,9 @@ input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
 <script src="coach.js"></script>
 <script src="sync.js"></script>
 <script src="detect.js"></script>
+<script src="call.js"></script>
+<script src="bot.js"></script>
+<script src="calib.js"></script>
 <script>
 'use strict';
 const ORDER=[20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
@@ -372,8 +439,31 @@ function announce(s){
   if(game.id==='x01'&&p.inn&&checkout(p.score,3,s.o.out))keys.push('req','n'+p.score);
   call(keys);
 }
-function addDart(d,fromCam){
+/* on a live call each player scores only their own turn; remoteAct marks the guest's, already checked */
+let remoteAct=false;
+/* the computer's turn, and its finished turns, are not yours to score or edit */
+function botBlocks(type){
+  if(!game||!game.bot)return false;
+  const s=replay(game),open=!!game.turns.length&&!s.over;
+  return type==='fix'?(open?s.cur:s.last)===game.bot.i:!s.winner&&s.cur===game.bot.i;
+}
+let botTimer=0;
+function botDart(){
+  clearTimeout(botTimer);
+  if(drill||$('play').hidden||editing>=0||!botBlocks('dart'))return;
+  const s=replay(game),p=s.p[s.cur],t=openTurn();
+  const [x,y]=Bot.scatter(Bot.point(Bot.aim(game.id,s,p,t?3-t.d.length:3,checkout,HALVE)),Bot.LEVELS[game.bot.level][1]);
+  const held=cam.wait;cam.wait=false;   // its darts are not on your board
+  addDart({...scoreAt(x,y),x,y},false,true);cam.wait=held;
+}
+function mine(type){
+  if(type!=='undo'&&botBlocks(type))return false;
+  if(remoteAct||!game||!link||!link.live)return true;
+  const s=replay(game);return Call.may(type,link.role==='host'?0:1,s,!!game.turns.length&&!s.over);
+}
+function addDart(d,fromCam,byBot){
   if(drill)return drillDart(d,fromCam);
+  if(!byBot&&!mine(editing>=0?'fix':'dart'))return;
   if(guest()){if(editing>=0){send({type:'fix',i:editing,d});editing=-1;render()}else if(!(fromCam&&cam.wait))send({type:'dart',d,cam:!!fromCam});return}
   if(editing>=0){game.turns[game.turns.length-1].d[editing]=d;editing=-1;return render()}
   if(replay(game).winner)return;
@@ -385,7 +475,7 @@ function addDart(d,fromCam){
   render();
 }
 function endTurn(){
-  if(drill)return;
+  if(drill||!mine('end'))return;
   if(guest()){editing=-1;cam.wait=false;return send({type:'end'})}
   editing=-1;cam.wait=false;if(link)link.wait='';
   if(replay(game).winner)return;
@@ -396,12 +486,17 @@ function endTurn(){
 }
 function undo(){
   if(drill)return drillUndo();
+  if(!mine('undo'))return;
   if(guest()){editing=-1;cam.wait=false;return send({type:'undo'})}
   editing=-1;cam.wait=false;if(link)link.wait='';
-  const t=game.turns[game.turns.length-1];if(!t)return;
+  // your Undo also takes back the computer's reply
+  if(game.bot)while(game.turns.length){const s=replay(game);if((s.over?s.last:s.cur)!==game.bot.i)break;game.turns.pop()}
+  const t=game.turns[game.turns.length-1];if(!t)return render();
   t.d.pop();delete t.end;if(!t.d.length)game.turns.pop();render();
 }
 function render(){
+  clearTimeout(botTimer);if(!guest()&&editing<0&&botBlocks('dart'))botTimer=setTimeout(botDart,openTurn()?1000:2500);   // time to fix your last dart first
+  $('inviteBtn').hidden=!!(game.bot||(link&&link.live));
   if(!guest()){game.rid=game.rid||uid();store.set('oche-game',game);publish()}
   const G=GAMES[game.id],s=replay(game),t=game.turns[game.turns.length-1];
   const open=t&&!s.over, shown=t?t.d:[];
@@ -416,11 +511,12 @@ function render(){
   const p=s.p[s.cur], left=open?3-t.d.length:3;
   const hint=(G.target?G.target(s):'')||(G.hint?G.hint(s,p,left):'');
   $('msg').textContent=s.winner?s.winner:[s.note,p.name+' to throw',hint].filter(Boolean).join('. ');
-  const slots=[0,1,2].map(i=>{const b=document.createElement('button');b.textContent=shown[i]?label(shown[i]):'–';b.disabled=!shown[i];
+  const slots=[0,1,2].map(i=>{const b=document.createElement('button');b.textContent=shown[i]?label(shown[i]):'–';b.disabled=!shown[i]||!mine('fix');
     b.className=editing===i?'on':'';b.title='Correct this dart';b.onclick=()=>{editing=editing===i?-1:i;show(false);render()};return b});
   const sum=document.createElement('div');sum.className='sum';sum.textContent=shown.reduce((a,d)=>a+val(d),0);
   $('darts').replaceChildren(...slots,sum);
-  drawBoard(shown);announce(s);if(!guest())recordGame(s);
+  $('undo').disabled=!mine('undo');$('miss').disabled=$('next').disabled=!mine('dart');
+  drawBoard(shown);announce(s);if(!guest()||link.live)recordGame(s);
   if(editing>=0)$('msg').textContent='Tap the board where dart '+(editing+1)+' really landed';
 }
 
@@ -485,7 +581,7 @@ const MARKS=[[9,'20 and 1'],[99,'6 and 10'],[189,'3 and 19'],[279,'11 and 14']];
 const MM=MARKS.map(([a])=>[170*Math.sin(a*Math.PI/180),-170*Math.cos(a*Math.PI/180)]);
 
 const kept2=store.get('oche-cal2')||{};   // line-up points are fractions of the square view at zoom z
-const cam={stream:null,timer:0,pts:kept2.pts||[],zoom:kept2.z||1,picking:false,armed:false,wait:false,removing:false};
+const cam={stream:null,timer:0,pts:kept2.pts||[],zoom:kept2.z||1,picking:false,armed:false,wait:false,removing:false,auto:!kept2.m,seek:false,last:null,misses:0,frame:0};
 const work=document.createElement('canvas'),wx=work.getContext('2d',{willReadFrequently:true});
 const video=$('video'),overlay=$('overlay');
 function status(t){$('status').textContent=t}
@@ -515,14 +611,49 @@ function arm(){
   cam.prev=cam.ref=cam.base=grab();cam.dirty=false;cam.still=0;cam.armed=true;cam.wait=false;
   status('Watching. Throw when ready.');draw();
 }
+/* ---------- the board lines itself up ---------- */
+const scratch=document.createElement('canvas'),sx=scratch.getContext('2d',{willReadFrequently:true});
+function look(){
+  const s=side(),n=scratch.width=scratch.height=Math.round(Math.min(800,s));
+  sx.drawImage(video,(video.videoWidth-s)/2,(video.videoHeight-s)/2,s,s,0,0,n,n);
+  return Calib.find(sx.getImageData(0,0,n,n).data,n,n);
+}
+/* look at the start, and again whenever the board is known to be empty */
+function startSeek(){cam.seek=true;cam.last=null;cam.misses=cam.frame=0}
+function seek(){
+  if(!cam.seek||!cam.auto||cam.picking||cam.dirty||!video.videoWidth||cam.frame++%8)return;   // about once a second
+  const found=look();
+  if(!found){cam.last=null;cam.misses++;
+    if(cam.armed){if(cam.misses>=3)cam.seek=false}
+    else if(cam.misses===6)status('Cannot find the board by itself. Add light or zoom, or tap Line up board.');
+    return}
+  const steady=!!cam.last&&Calib.same(cam.last,found);cam.last=found;   // two looks must agree
+  if(!steady)return;
+  cam.seek=false;
+  if(cam.armed&&Calib.same(cam.pts,found))return;
+  cam.pts=found;cam.tip=null;saveCal();const held=cam.wait;arm();cam.wait=held;
+  if(cam.armed)status('Board found. Check the gold lines sit on the wires, then throw.');
+  draw();
+}
+/* a moved camera changes the picture as a dart does, so look where the board is before reading it */
+function bumped(){
+  if(!cam.auto)return false;
+  const found=look();if(!found||Calib.same(cam.pts,found,.008))return false;
+  const darts=changed(cam.ref,cam.base,65-+$('sens').value).length>Math.max(60,cam.mask.length*.0005);
+  cam.armed=false;cam.tip=null;
+  if(darts){cam.dirty=true;status('The camera moved. Pull your darts out, then tap Board is empty, reset.')}
+  else{startSeek();status('The camera moved. Finding the board again…')}
+  return true;
+}
 /* says on the picture itself whether a throw will be read */
 function badge(){
-  const ok=cam.armed&&!cam.wait,t=cam.picking?'Lining up: point '+(cam.pts.length+1)+' of 4':ok?'✓ Lined up. Ready to throw':cam.armed?'Pull your darts out':'Not ready to throw',el=$('ready');
+  const bot=botBlocks('dart'),ok=cam.armed&&!cam.wait&&!bot,t=cam.picking?'Lining up: point '+(cam.pts.length+1)+' of 4':cam.armed&&bot?'Computer is throwing':ok?'✓ Lined up. Ready to throw':cam.armed?'Pull your darts out':cam.seek&&cam.auto?'Looking for the board…':'Not ready to throw',el=$('ready');
   if(el.textContent!==t){el.textContent=t;el.classList.toggle('ok',ok)}
 }
 function tick(){
   badge();
-  if(!cam.armed||!video.videoWidth)return;
+  if(!video.videoWidth)return;
+  if(!cam.armed){seek();return}
   const thr=65-+$('sens').value,cur=grab(),min=Math.max(60,cam.mask.length*.0005);
   const moving=changed(cur,cam.prev,thr).length>min;cam.prev=cur;
   if(moving){cam.still=0;return}
@@ -531,11 +662,14 @@ function tick(){
   if(changed(cam.ref,cam.base,thr).length>min&&changed(cur,cam.base,thr).length<min){   // darts pulled
     cam.ref=cam.base=cur;
     if(guest()){cam.wait=false;send({type:'removed'})}else pulled(cam.wait);
-    status('Darts removed. Next player.');return;
+    status('Darts removed. Next player.');startSeek();return;
   }
-  if(diff.length<min){cam.ref=cur;return}
-  if(diff.length>cam.mask.length*.12){ if(cam.still>30){cam.ref=cur;status('The view changed a lot. If the tripod moved, line up the board again.')} return }
-  const px=blob(diff,work.width);cam.ref=cur;
+  if(botBlocks('dart'))return;   // keep an early dart for your turn
+  if(diff.length<min){cam.ref=cur;if(changed(cur,cam.base,thr).length<min)seek();return}   // only on an empty board
+  if(diff.length>cam.mask.length*.12){ if(cam.still>30&&!bumped()){cam.ref=cur;status('The view changed a lot. If the camera moved, '+(cam.auto?'pull any darts and tap Board is empty, reset.':'tap Line up board.'))} return }
+  const px=blob(diff,work.width);
+  if(px.length>=min&&bumped())return;
+  cam.ref=cur;
   if(px.length<min)return;
   const tip=findTip(px,work.width),[u,v]=warp(cam.H,tip[0],tip[1]);
   if(Math.hypot(u,v)>200||cam.wait||editing>=0)return;
@@ -556,7 +690,7 @@ function draw(){
   if(cam.tip&&!cam.picking){c.strokeStyle='#fff';c.beginPath();c.arc(cam.tip[0]*w,cam.tip[1]*h,w/60,0,7);c.stroke()}
 }
 function pickPrompt(){status('Point '+(cam.pts.length+1)+' of 4: tap the OUTER edge of the double ring, on the wire between '+MARKS[cam.pts.length][1]+'.')}
-const saveCal=()=>store.set('oche-cal2',{pts:cam.pts,z:cam.zoom});
+const saveCal=()=>{store.set('oche-cal2',{pts:cam.pts,z:cam.zoom,m:cam.auto?0:1});$('autoBtn').hidden=cam.auto||!cam.stream};   // m: tapped by hand
 /* zooming moves the line-up points with the picture, so the board stays lined up */
 function setZoom(z){
   if(cam.armed&&changed(cam.ref,cam.base,65-+$('sens').value).length>Math.max(60,cam.mask.length*.0005))cam.dirty=true;
@@ -566,10 +700,10 @@ function setZoom(z){
 $('zoom').oninput=()=>setZoom(+$('zoom').value);
 $('zoom').onchange=()=>{
   if(!ready()||cam.picking)return;
-  if(cam.dirty)status('Pull your darts out, then tap Board is empty, reset.');else arm();
+  if(cam.dirty)status('Pull your darts out, then tap Board is empty, reset.');else{arm();startSeek()}
 };
 setZoom(cam.zoom);
-function startPick(){cam.armed=false;cam.picking=true;cam.pts=[];cam.tip=null;draw();pickPrompt()}
+function startPick(){cam.auto=cam.seek=false;cam.armed=false;cam.picking=true;cam.pts=[];cam.tip=null;draw();pickPrompt()}
 overlay.addEventListener('click',e=>{
   if(!cam.picking)return;
   const b=overlay.getBoundingClientRect();cam.pts.push([(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height]);
@@ -586,20 +720,23 @@ async function camStart(){
     for(const[id,v]of[['stage',1],['calib',1],['rearm',1],['camStop',1],['zoomRow',1],['sensRow',1],['camStart',0]])$(id).hidden=!v;
     try{await navigator.wakeLock.request('screen')}catch(e){}
     clearInterval(cam.timer);cam.timer=setInterval(tick,130);
-    if(ready()){draw();setTimeout(()=>{arm();if(cam.armed)status('Using your last line-up. If the gold lines are off, tap Line up board.')},800)}else startPick();
-  }catch(e){status('Camera unavailable here. Open this page in Safari, allow the camera, and try again. You can still score by tapping the board.')}
+    if(!ready())cam.auto=true;
+    startSeek();$('autoBtn').hidden=cam.auto;
+    if(ready()){draw();setTimeout(()=>{arm();if(cam.armed)status('Using your last line-up. If the gold lines are off, tap Line up board.')},800)}else status('Point the camera at the whole, empty board. It lines itself up.');
+  }catch(e){status('Camera unavailable here. Allow the camera for this page in your browser and try again. You can still score by tapping the board.')}
   $('camStart').disabled=false;
 }
 function camStop(){
   clearInterval(cam.timer);cam.stream&&cam.stream.getTracks().forEach(t=>t.stop());cam.stream=null;cam.armed=cam.wait=cam.picking=false;
-  for(const[id,v]of[['stage',0],['calib',0],['rearm',0],['camStop',0],['zoomRow',0],['sensRow',0],['camStart',1]])$(id).hidden=!v;
+  for(const[id,v]of[['stage',0],['calib',0],['autoBtn',0],['rearm',0],['camStop',0],['zoomRow',0],['sensRow',0],['camStart',1]])$(id).hidden=!v;
   status('Camera is off');
 }
 function show(camera){
   $('cam').hidden=!camera;$('board').style.display=camera?'none':'block';
   $('tabCam').classList.toggle('on',camera);$('tabBoard').classList.toggle('on',!camera);
 }
-$('camStart').onclick=camStart;$('camStop').onclick=camStop;$('calib').onclick=startPick;$('rearm').onclick=arm;
+$('camStart').onclick=camStart;$('camStop').onclick=camStop;$('calib').onclick=startPick;$('autoBtn').onclick=()=>{cam.auto=true;cam.picking=false;startSeek();if(ready()){saveCal();arm()}else cam.pts=[];$('autoBtn').hidden=true;status('Looking for the board. Keep it empty.')};
+$('rearm').onclick=()=>{cam.dirty=false;startSeek();arm()};
 $('tabCam').onclick=()=>show(true);$('tabBoard').onclick=()=>show(false);
 $('undo').onclick=undo;$('miss').onclick=()=>addDart(dart(0,1));$('next').onclick=endTurn;
 function setVoice(on,greet){
@@ -613,6 +750,7 @@ if(store.get('oche-voice')){speak=true;$('voice').textContent='Voice on';addEven
 /* darts were pulled: finish the turn unless it had already finished */
 function pulled(waiting){
   if(drill)return drillPulled(waiting);
+  if(!mine('removed')){cam.wait=false;return}
   const t=game.turns[game.turns.length-1],ended=waiting||replay(game).over;cam.wait=false;
   if(t&&!ended){cam.removing=true;endTurn();cam.removing=false}
 }
@@ -628,6 +766,7 @@ const NO_DB='Phones cannot connect here. Open the app from its claude.ai link, s
 const failed=e=>note(/permission|denied|not_/i.test(String(e&&(e.code||e.message)))?'This account can watch but not send scores. Ask the owner for access.':'Lost the connection to the other phones. Check your internet.');
 function publish(){
   if(!link||link.role!=='host'||!game)return;
+  if(link.live)return link.live.send({t:'state',json:JSON.stringify({...game,photos:undefined}),wait:link.wait});
   link.next=JSON.stringify({...game,photos:undefined});
   if(link.busy)return;
   link.busy=true;const l=link,json=l.next;l.next=null;
@@ -636,6 +775,7 @@ function publish(){
 function sendPhotos(){(game.photos||[]).concat(Array(40)).slice(0,Math.max(game.names.length,link.sent||0)).forEach((p,i)=>link.db.doc('games/'+link.code+'/photos/p'+i).set({i,p:p||''}).catch(failed));link.sent=game.names.length}
 function send(a){
   if(!link)return;
+  if(link.live)return link.live.send({t:'act',a});
   link.db.doc('games/'+link.code+'/actions/'+me+'-'+(++seq)).set({json:JSON.stringify(a),from:me,at:Date.now()}).catch(failed);
 }
 function receive(a,from){
@@ -676,6 +816,7 @@ function invite(){
 }
 function leave(){
   if(!link)return;const l=link;link=null;l.stops.forEach(f=>f&&f());cam.wait=false;
+  if(l.live){l.live.close();liveStop();return note('')}
   if(l.role==='host'){l.db.doc('games/'+l.code).delete().catch(()=>{});for(let i=0;i<(l.sent||0);i++)l.db.doc('games/'+l.code+'/photos/p'+i).delete().catch(()=>{})}
   note('');
 }
@@ -724,6 +865,7 @@ function field(i){
   face.append(t,file);row.append(face,e,drop);set((saved.photos||[])[i]);if((saved.pids||[])[i])row.dataset.pid=saved.pids[i];return row;
 }
 $('names').append(...Array.from({length:Math.max(2,(saved.names||[]).length)},(_,i)=>field(i)));
+$('botLevel').append(...Bot.LEVELS.map(([n],i)=>new Option('Computer: '+n,i)));
 $('addPlayer').onclick=()=>{const f=field($('names').children.length);$('names').append(f);f.querySelector('.grow').focus()};
 const OPT={start:'Score',out:'Finish',in:'Start on',legs:'Legs to win',mode:'Scoring'};
 function pick(id){
@@ -739,12 +881,16 @@ $('start').onclick=()=>{
   const mine=account?+$('meSel').value:-1,owner=account&&{pid:account.pid,nickname:account.nickname};
   const rows=[...$('names').children].map((r,i)=>({name:r.querySelector('.grow').value.trim()||(i===mine?account.nickname:''),photo:r.photo,pid:r.dataset.pid||null,me:i===mine&&!r.dataset.pid})).filter(r=>r.name);
   const names=rows.map(r=>r.name),photos=rows.map(r=>r.photo),pids=rows.map(r=>r.pid),me=rows.findIndex(r=>r.me);
-  if(choice==='killer'&&names.length>20){$('setupMsg').textContent='Killer allows up to 20 players, one dartboard number each.';return}
   $('setupMsg').textContent='';
+  const level=$('botLevel').value;
+  store.set('oche-setup',{id:choice,names:names.slice(),photos,pids});
+  if(level!==''){if(!names.length)names.push('Player 1');names.push('Computer ('+Bot.LEVELS[+level][0]+')');if(link)leave()}
+  const bot=level===''?undefined:{i:names.length-1,level:+level};
+  if(choice==='killer'&&names.length>20){$('setupMsg').textContent='Killer allows up to 20 players, one dartboard number each.';return}
   while(names.length<(GAMES[choice].min||1))names.push('Player '+(names.length+1));
   const o={};document.querySelectorAll('#opts select').forEach(s=>o[s.dataset.k]=s.value);
-  store.set('oche-setup',{id:choice,names,photos,pids});if(link&&link.role==='guest')leave();
-  game={id:choice,o,names,photos,pids,me,owner,turns:[],rid:uid()};editing=-1;cam.wait=false;if(link){link.wait='';sendPhotos()}enter();
+  if(link&&link.role==='guest')leave();
+  game={id:choice,o,names,photos,pids,me,owner,bot,turns:[],rid:uid()};editing=-1;cam.wait=false;if(link){link.wait='';sendPhotos()}enter();
 };
 paintAll();document.fonts&&document.fonts.load('800 40px "Big Shoulders Display"').then(paintAll,()=>{});
 /* theme: the chosen color is darkened for the wall so chalk text stays readable */
@@ -762,8 +908,9 @@ const kept=store.get('oche-theme');theme(/^#[0-9a-f]{6}$/i.test(kept)?kept:THEME
 const last=store.get('oche-game');
 if(last&&GAMES[last.id]&&last.turns.length){$('resume').hidden=false;$('resume').onclick=()=>{game=last;enter()}}
 fromLink();
-$('quit').onclick=()=>{camStop();if(drill){drillEnd();showScreen('setup');sync();return}sync();$('invite').hidden=true;if(guest()){leave();game=store.get('oche-game');$('resume').hidden=!game;$('play').hidden=true;$('setup').hidden=false;$('resume').onclick=()=>{game=store.get('oche-game');enter()};return}$('play').hidden=true;$('setup').hidden=false;$('resume').hidden=false;$('resume').onclick=enter};
+$('quit').onclick=()=>{if(link&&link.live&&!guest()){game.ended=true;store.set('oche-game',game);leave()}camStop();if(drill){drillEnd();showScreen('setup');sync();return}sync();$('invite').hidden=true;if(guest()){leave();game=store.get('oche-game');$('resume').hidden=!game;$('play').hidden=true;$('setup').hidden=false;$('resume').onclick=()=>{game=store.get('oche-game');enter()};return}$('play').hidden=true;$('setup').hidden=false;$('resume').hidden=false;$('resume').onclick=enter};
 </script>
 <script src="players.js"></script>
+<script src="live.js"></script>
 </body>
 </html>

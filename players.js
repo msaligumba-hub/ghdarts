@@ -1,12 +1,12 @@
 'use strict';
 /* screens around the game: saved stats, training and coach, sign-in, hosts, updates */
-const APP_VERSION='1.1.0';
+const APP_VERSION='1.1.1';
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2,10);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
 const records=()=>store.get('oche-sessions')||[];
 const queued=()=>store.get('oche-queue')||[];
 const config=window.CONFIG||{};
-const canSignIn=!!(config.CLIENT_ID&&config.API_URL)&&/(\.github\.io|^localhost|^127\.0\.0\.1)$/.test(location.hostname);
+const canSignIn=!!(config.CLIENT_ID&&config.API_URL)&&/(\.github\.io|^ghdarts\.marksph\.art|^localhost|^127\.0\.0\.1)$/.test(location.hostname);
 let account=store.get('oche-account'),token='',tokenPid='';
 const openId=()=>$('play').hidden?undefined:drill?drill.id:game&&game.rid;
 const showScreen=id=>{for(const s of['setup','play','progress','register'])$(s).hidden=s!==id;scrollTo(0,0)};

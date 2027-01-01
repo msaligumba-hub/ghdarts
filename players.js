@@ -1,6 +1,6 @@
 'use strict';
 /* screens around the game: saved stats, training and coach, sign-in, hosts, updates */
-const APP_VERSION='1.3.0';
+const APP_VERSION='1.3.1';
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2,10);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
 const records=()=>store.get('oche-sessions')||[];

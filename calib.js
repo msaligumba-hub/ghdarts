@@ -33,11 +33,15 @@ function read(rgba,W,H){
     for(const[px,py]of pts){const x=(px-cx)/W,y=(py-cy)/W,row=[x*x,x*y,y*y,x,y];for(let r=0;r<5;r++){b[r]+=row[r];for(let c=0;c<5;c++)N[r][c]+=row[r]*row[c]}}
     el=solve(N,b);const err=p=>{const x=(p[0]-cx)/W,y=(p[1]-cy)/W;return Math.abs(el[0]*x*x+el[1]*x*y+el[2]*y*y+el[3]*x+el[4]*y-1)};
     const cut=[...pts].map(err).sort((a,b)=>a-b)[Math.floor(pts.length*.8)]*2;pts=pts.filter(p=>err(p)<=cut)}
-  const[A,B,C,D,E]=el,det=4*A*C-B*B;cx+=(B*E-2*C*D)/det*W;cy+=(B*D-2*A*E)/det*W;
+  const[A,B,C,D,E]=el,det=4*A*C-B*B,ox=cx,oy=cy;cx+=(B*E-2*C*D)/det*W;cy+=(B*D-2*A*E)/det*W;
   // colour changes round the double ring = the wires between numbers
   pts=ring();const col=pts.map(([x,y,k])=>{const a=k*Math.PI/180;return[at(x-Math.sin(a)*3,y+Math.cos(a)*3),x,y,k]});
   const edges=[];for(let i=0;i<col.length;i++){const p=col[i],q=col[(i+1)%col.length];if(p[0]&&q[0]&&p[0]!==q[0]&&(q[3]-p[3]+360)%360<=6)edges.push([(p[1]+q[1])/2,(p[2]+q[2])/2,q[0]])}
   if(edges.length!==20)return null;
+  // a ray that missed the double ring stops at an inner one: put every wire back on the outline
+  for(const e of edges){const l=Math.hypot(e[0]-cx,e[1]-cy),ux=(e[0]-cx)/l,uy=(e[1]-cy)/l,x=(cx-ox)/W,y=(cy-oy)/W,
+      a=A*ux*ux+B*ux*uy+C*uy*uy,b=2*A*x*ux+B*(x*uy+y*ux)+2*C*y*uy+D*ux+E*uy,c=A*x*x+B*x*y+C*y*y+D*x+E*y-1,t=(-b+Math.sqrt(b*b-4*a*c))/(2*a)*W;
+    e[0]=cx+ux*t;e[1]=cy+uy*t}
   // lines joining opposite wires cross at the bull, which the ellipse centre misses in a side view
   let sa=0,sb=0,sc=0,tx=0,ty=0;for(let i=0;i<10;i++){const p=edges[i],q=edges[i+10],l=Math.hypot(q[0]-p[0],q[1]-p[1]),nx=(q[1]-p[1])/l,ny=(p[0]-q[0])/l,d=nx*p[0]+ny*p[1];
     sa+=nx*nx;sb+=nx*ny;sc+=ny*ny;tx+=nx*d;ty+=ny*d}

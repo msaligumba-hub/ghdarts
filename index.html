@@ -205,6 +205,9 @@ input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
     </div>
     <div class="row stack" id="zoomRow" hidden><label for="zoom">Zoom</label><input class="grow" type="range" id="zoom" min="1" max="3" step="0.1" value="1"></div>
     <div class="row stack" id="sensRow" hidden><label for="sens">Sensitivity</label><input class="grow" type="range" id="sens" min="10" max="55" value="33"></div>
+    <div class="row"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="aiOn" style="width:20px;height:20px;margin:0"> AI scoring (test)</label></div>
+    <div id="aiBox" hidden><p id="aiNote">The AI loads when the camera is on.</p>
+      <div class="row"><button id="aiShare" hidden>Share test pictures</button><button id="aiClear" hidden>Delete test pictures</button></div></div>
     <h2 class="phone">Tripod setup</h2><h2 class="pc">Webcam setup</h2>
     <p class="phone">Open this page in Safari, not inside the Claude app. Set Auto-Lock to Never while you play.</p>
     <p class="pc">Use Chrome or Edge, allow the camera, and stop the PC from sleeping while you play.</p>
@@ -264,6 +267,7 @@ input[type=range]{accent-color:var(--brass);background:none;border:0;padding:0}
 <script src="call.js"></script>
 <script src="bot.js"></script>
 <script src="calib.js"></script>
+<script src="ai.js"></script>
 <script>
 'use strict';
 const ORDER=[20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
@@ -461,20 +465,24 @@ function mine(type){
   if(remoteAct||!game||!link||!link.live)return true;
   const s=replay(game);return Call.may(type,link.role==='host'?0:1,s,!!game.turns.length&&!s.over);
 }
-function addDart(d,fromCam,byBot){
+function addDart(d,fromCam,byBot,info){
+  if(!fromCam&&!byBot)trial.epoch++;              // a tap by hand overrides a reading still on its way
   if(drill)return drillDart(d,fromCam);
   if(!byBot&&!mine(editing>=0?'fix':'dart'))return;
   if(guest()){if(editing>=0){send({type:'fix',i:editing,d});editing=-1;render()}else if(!(fromCam&&cam.wait))send({type:'dart',d,cam:!!fromCam});return}
-  if(editing>=0){game.turns[game.turns.length-1].d[editing]=d;editing=-1;return render()}
+  if(editing>=0){for(const r of trial.live)if(r.rid===game.rid&&r.ti===game.turns.length-1&&r.di===editing){r.fixed=true;AI.put(r).catch(()=>{})}
+    game.turns[game.turns.length-1].d[editing]=d;editing=-1;return render()}
   if(replay(game).winner)return;
   let t=openTurn();
   if(!t){ if(fromCam&&cam.wait)return; game.turns.push(t={d:[]}) }
   t.d.push(d);
+  if(!byBot&&keeping())keepShot(info||trial.missed||{shot:frame(),tips:null,old:null},t);
   const s=replay(game);
   if(s.over&&cam.armed)cam.wait=true;            // ignore the board until darts are pulled
   render();
 }
 function endTurn(){
+  trial.epoch++;setMissed(null);
   if(drill||!mine('end'))return;
   if(guest()){editing=-1;cam.wait=false;return send({type:'end'})}
   editing=-1;cam.wait=false;if(link)link.wait='';
@@ -485,6 +493,7 @@ function endTurn(){
   t.end=true;render();
 }
 function undo(){
+  trial.epoch++;setMissed(null);
   if(drill)return drillUndo();
   if(!mine('undo'))return;
   if(guest()){editing=-1;cam.wait=false;return send({type:'undo'})}
@@ -498,6 +507,7 @@ function render(){
   clearTimeout(botTimer);if(!guest()&&editing<0&&botBlocks('dart'))botTimer=setTimeout(botDart,openTurn()?1000:2500);   // time to fix your last dart first
   $('inviteBtn').hidden=!!(game.bot||(link&&link.live));
   if(!guest()){game.rid=game.rid||uid();store.set('oche-game',game);publish()}
+  syncShots();
   const G=GAMES[game.id],s=replay(game),t=game.turns[game.turns.length-1];
   const open=t&&!s.over, shown=t?t.d:[];
   $('title').textContent=G.name+(game.id==='x01'?' '+game.o.start:'')+(G.rounds?', round '+Math.min(s.round,G.rounds):'');
@@ -609,6 +619,7 @@ function arm(){
   cam.mask=[];for(let y=1;y<work.height-1;y++)for(let x=1;x<work.width-1;x++){const[u,v]=warp(cam.H,x,y);if(u*u+v*v<240*240)cam.mask.push(y*work.width+x)}
   if(cam.mask.length<2000){status('The board is too small in the picture. Move closer and line up again.');return}
   cam.prev=cam.ref=cam.base=grab();cam.dirty=false;cam.still=0;cam.armed=true;cam.wait=false;
+  trial.epoch++;trial.seen=[];setMissed(null);
   status('Watching. Throw when ready.');draw();
 }
 /* ---------- the board lines itself up ---------- */
@@ -660,7 +671,9 @@ function tick(){
   if(++cam.still<3)return;
   const diff=changed(cur,cam.ref,thr);
   if(changed(cam.ref,cam.base,thr).length>min&&changed(cur,cam.base,thr).length<min){   // darts pulled
+    if(trial.pending)return;               // let the AI finish the last dart first
     cam.ref=cam.base=cur;
+    trial.epoch++;trial.seen=[];setMissed(null);
     if(guest()){cam.wait=false;send({type:'removed'})}else pulled(cam.wait);
     status('Darts removed. Next player.');startSeek();return;
   }
@@ -672,10 +685,87 @@ function tick(){
   cam.ref=cur;
   if(px.length<min)return;
   const tip=findTip(px,work.width),[u,v]=warp(cam.H,tip[0],tip[1]);
+  if(trial.on&&trial.ready){
+    if(cam.wait||editing>=0)return;
+    const w=work.width,step=Math.ceil(px.length/200);
+    aiRead(frame(),px.filter((_,i)=>i%step===0).map(i=>[(i%w)/w,(i/w|0)/w]),Math.hypot(u,v)>200?null:scoreAt(u,v));
+    return;
+  }
   if(Math.hypot(u,v)>200||cam.wait||editing>=0)return;
   const d={...scoreAt(u,v),x:u,y:v};cam.tip=[tip[0]/work.width,tip[1]/work.height];
   addDart(d,true);draw();status('Read '+label(d)+'. Wrong? Tap that dart above to fix it.');
 }
+/* ---------- AI scoring test: the old colour scoring stays as it was when this is off ---------- */
+const trial={on:!!store.get('oche-ai'),ready:false,epoch:0,pending:0,queue:Promise.resolve(),seen:[],missed:null,live:[],n:0};
+const aiNote=t=>{$('aiNote').textContent=t};
+function frame(){
+  const s=side(),c=document.createElement('canvas');c.width=c.height=Math.round(Math.min(800,s));
+  c.getContext('2d').drawImage(video,(video.videoWidth-s)/2,(video.videoHeight-s)/2,s,s,0,0,c.width,c.height);return c;
+}
+function pixels(shot){
+  const c=document.createElement('canvas');c.width=c.height=AI.SIZE;
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(shot,0,0,AI.SIZE,AI.SIZE);return x.getImageData(0,0,AI.SIZE,AI.SIZE).data;
+}
+function aiRead(shot,changedAt,old){
+  const at=trial.epoch;status('The AI is looking…');trial.pending++;
+  trial.queue=trial.queue.then(async()=>{
+    if(at!==trial.epoch||!trial.ready)return;
+    const tips=AI.peaks(await AI.run(pixels(shot)));
+    if(at!==trial.epoch||!cam.armed||cam.wait||editing>=0)return;
+    const tip=AI.pick(tips,changedAt,trial.seen),info={shot,tips,old:old&&label(old),read:null};
+    trial.seen=tips;
+    if(!tip){setMissed(info);status('The AI did not see that dart. Tap where it landed.');return}
+    const[u,v]=warp(cam.H,tip.x*work.width,tip.y*work.height);
+    if(Math.hypot(u,v)>200)return;
+    const d={...scoreAt(u,v),x:u,y:v};info.read=label(d);cam.tip=[tip.x,tip.y];
+    addDart(d,true,false,info);draw();status('AI read '+info.read+'. Wrong? Tap that dart above to fix it.');
+  }).catch(e=>{
+    trial.ready=false;setMissed({shot,tips:null,old:old&&label(old)});
+    aiNote('The AI stopped ('+e.message+'). The camera scores the old way. Turn the switch off and on to retry.');
+    status('The AI failed on that dart. Tap where it landed.');
+  }).finally(()=>trial.pending--);
+}
+/* a dart the AI missed and nobody tapped is still a useful picture, with no true score */
+function setMissed(info){
+  const m=trial.missed;trial.missed=info;
+  if(m)AI.put({...shotRecord(m),truth:null,unverified:true}).then(aiCount).catch(()=>{});
+}
+const shotRecord=info=>({id:Date.now()+'-'+trial.n++,rid:game&&game.rid,ai:info.read||null,old:info.old,tips:info.tips,board:cam.pts,zoom:cam.zoom,fixed:false,picture:info.shot.toDataURL('image/jpeg',.85)});
+/* a picture is kept for each dart a person throws, with the score that finally counted */
+const keeping=()=>trial.on&&(trial.ready||trial.missed)&&cam.armed&&!drill&&!(link&&link.live);
+function keepShot(info,t){
+  const r={...shotRecord(info),ti:game.turns.indexOf(t),di:t.d.length-1,truth:label(t.d[t.d.length-1])};
+  trial.missed=null;trial.live.push(r);
+  AI.put(r).then(aiCount).catch(()=>aiNote('Could not save the test picture. The storage may be full.'));
+}
+function syncShots(){
+  trial.live=trial.live.filter(r=>{
+    if(r.rid!==game.rid)return false;
+    const d=game.turns[r.ti]&&game.turns[r.ti].d[r.di],now=d?label(d):null;
+    if(now!==r.truth){r.truth=now;AI.put(r).catch(()=>{})}
+    return!!d;
+  });
+}
+async function aiCount(){
+  const n=(await AI.all()).length;
+  $('aiShare').textContent='Share test pictures ('+n+')';$('aiShare').hidden=$('aiClear').hidden=!n;
+}
+async function aiStart(){
+  if(!trial.on||trial.ready)return;
+  aiNote('Loading the AI. It is about 75 MB the first time.');
+  try{await AI.load();trial.ready=true;aiNote('AI is on. Fix any wrong score before your next turn. Pictures and scores stay on this device until you share them.')}
+  catch(e){aiNote('The AI could not start here ('+e.message+'). The camera scores the old way.')}
+}
+$('aiOn').checked=trial.on;$('aiBox').hidden=!trial.on;
+$('aiOn').onchange=()=>{trial.on=$('aiOn').checked;trial.epoch++;store.set('oche-ai',trial.on?1:0);$('aiBox').hidden=!trial.on;
+  if(trial.on){aiCount().catch(()=>{});if(cam.stream)aiStart()}};
+$('aiShare').onclick=async()=>{
+  const file=new File([JSON.stringify(await AI.all())],'oche-test-pictures.txt',{type:'text/plain'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]});return}catch(e){if(e.name==='AbortError')return}}
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+};
+$('aiClear').onclick=async()=>{if(!confirm('Delete all test pictures on this device?'))return;trial.live=[];trial.missed=null;await AI.clear();aiCount()};
+if(trial.on)aiCount().catch(()=>{});
 function draw(){
   const w=overlay.width=overlay.height=Math.round(side())||640,h=w,c=overlay.getContext('2d');
   c.lineWidth=Math.max(1.5,w/500);
@@ -721,12 +811,13 @@ async function camStart(){
     try{await navigator.wakeLock.request('screen')}catch(e){}
     clearInterval(cam.timer);cam.timer=setInterval(tick,130);
     if(!ready())cam.auto=true;
-    startSeek();$('autoBtn').hidden=cam.auto;
+    startSeek();$('autoBtn').hidden=cam.auto;aiStart();
     if(ready()){draw();setTimeout(()=>{arm();if(cam.armed)status('Using your last line-up. If the gold lines are off, tap Line up board.')},800)}else status('Point the camera at the whole, empty board. It lines itself up.');
   }catch(e){status('Camera unavailable here. Allow the camera for this page in your browser and try again. You can still score by tapping the board.')}
   $('camStart').disabled=false;
 }
 function camStop(){
+  trial.epoch++;
   clearInterval(cam.timer);cam.stream&&cam.stream.getTracks().forEach(t=>t.stop());cam.stream=null;cam.armed=cam.wait=cam.picking=false;
   for(const[id,v]of[['stage',0],['calib',0],['autoBtn',0],['rearm',0],['camStop',0],['zoomRow',0],['sensRow',0],['camStart',1]])$(id).hidden=!v;
   status('Camera is off');
